@@ -1,0 +1,141 @@
+<!DOCTYPE html>
+<html lang="pt-BR"><head><meta charset="utf-8"><title>Laser Arena AR – Modo Solo</title>
+<meta name="claude:search" content="Jogo de laser tag em realidade aumentada para celular, modo solo. A câmera vira a arena, alvos de luz neon aparecem ao seu redor e você gira o corpo para mirar e atirar. Visual neon, parecido com apps de laser tag em AR.">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<style>
+:root{color-scheme:dark;--bg:#05060f;--fg:#e8f6ff;--cy:#00f0ff;--mg:#ff2bd6}
+html,body{margin:0;height:100%;background:var(--bg);color:var(--fg);font-family:system-ui,sans-serif;overflow:hidden;touch-action:none;user-select:none;-webkit-user-select:none}
+#vid,#cv{position:fixed;inset:0;width:100%;height:100%;object-fit:cover}
+#vid{z-index:0}#cv{z-index:1}
+#hud{position:fixed;z-index:2;left:0;right:0;top:0;display:flex;justify-content:space-between;padding:calc(env(safe-area-inset-top,0px) + 12px) 18px 0;font-weight:800;font-size:22px;text-shadow:0 0 8px var(--cy);pointer-events:none}
+#cb{color:var(--mg);text-shadow:0 0 8px var(--mg)}
+#msg{position:fixed;z-index:2;left:0;right:0;top:calc(env(safe-area-inset-top,0px) + 56px);text-align:center;font-size:14px;opacity:.85;pointer-events:none;padding:0 20px}
+#fire{position:fixed;z-index:3;right:20px;bottom:calc(env(safe-area-inset-bottom,0px) + 28px);width:112px;height:112px;border-radius:50%;border:3px solid var(--mg);background:rgba(255,43,214,.25);color:#fff;font-size:17px;font-weight:800;box-shadow:0 0 24px var(--mg)}
+#fire:active{background:rgba(255,43,214,.65)}
+#menu{position:fixed;z-index:4;inset:0;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:16px;background:rgba(5,6,15,.9);text-align:center;padding:24px}
+#menu h1{margin:0;font-size:30px;color:var(--cy);text-shadow:0 0 16px var(--cy)}
+#menu p{margin:0;max-width:340px;line-height:1.5}
+#go{padding:14px 36px;font-size:18px;font-weight:800;border-radius:30px;border:2px solid var(--cy);background:rgba(0,240,255,.15);color:var(--fg);box-shadow:0 0 18px var(--cy)}
+small{opacity:.7}
+</style></head><body>
+<video id="vid" playsinline muted></video><canvas id="cv"></canvas>
+<div id="hud"><div>⭐ <span id="sc">0</span></div><div id="cb"></div><div>⏱ <span id="tm">60</span></div></div>
+<div id="msg"></div>
+<button id="fire">DISPARAR</button>
+<div id="menu"><h1>LASER ARENA AR</h1>
+<p id="mp">Segure o celular em pé e gire o corpo para achar os alvos de luz ao seu redor. Alinhe o alvo no centro da mira e toque em DISPARAR. Você tem 60 segundos.</p>
+<button id="go">Iniciar</button><small id="mb"></small></div>
+<script>
+const $=id=>document.getElementById(id),cv=$('cv'),cx=cv.getContext('2d'),vid=$('vid');
+let W,H;
+function rs(){const d=Math.min(devicePixelRatio||1,2);W=innerWidth;H=innerHeight;cv.width=W*d;cv.height=H*d;cx.setTransform(d,0,0,d,0,0)}
+addEventListener('resize',rs);rs();
+const FOV=60,ppd=()=>W/FOV,wrap=a=>{a%=360;if(a>180)a-=360;if(a<-180)a+=360;return a};
+let yaw=0,pitch=0,yaw0=null,offY=0,offP=0,sensor=false,cam=false;
+let T=[],P=[],B=[],score=0,time=60,run=false,combo=0,last=0,cool=0,spT=0,best=0,AC=null;
+try{best=+localStorage.getItem('lw_best')||0}catch(e){}
+function onOri(e){
+  if(e.alpha==null||e.beta==null)return;
+  sensor=true;
+  let a=e.webkitCompassHeading!=null?360-e.webkitCompassHeading:e.alpha;
+  if(yaw0===null)yaw0=a;
+  yaw=wrap(-(a-yaw0));
+  pitch=Math.max(-80,Math.min(80,e.beta-90));
+}
+let drag=null;
+cv.addEventListener('pointerdown',e=>{drag={x:e.clientX,y:e.clientY}});
+cv.addEventListener('pointermove',e=>{if(!drag)return;offY-=(e.clientX-drag.x)/ppd();offP+=(e.clientY-drag.y)/ppd();offP=Math.max(-80,Math.min(80,offP));drag={x:e.clientX,y:e.clientY}});
+addEventListener('pointerup',()=>drag=null);
+function sfx(f,d,type){try{const o=AC.createOscillator(),g=AC.createGain();o.type=type||'sine';o.frequency.setValueAtTime(f,AC.currentTime);o.frequency.exponentialRampToValueAtTime(f/3,AC.currentTime+d);g.gain.setValueAtTime(.15,AC.currentTime);g.gain.exponentialRampToValueAtTime(.001,AC.currentTime+d);o.connect(g).connect(AC.destination);o.start();o.stop(AC.currentTime+d)}catch(e){}}
+function spawn(){
+  T.push({y:yaw+offY+Math.random()*170-85,p:Math.random()*50-15,vy:(Math.random()-.5)*14,vp:(Math.random()-.5)*6,r:36,life:7,ph:Math.random()*6,hue:Math.random()<.5?180:315,rr:50});
+}
+function proj(t){const dy=wrap(t.y-(yaw+offY)),dp=t.p-(pitch+offP);return{x:W/2+dy*ppd(),y:H/2-dp*ppd()}}
+function fire(){
+  if(!run||cool>0)return;
+  cool=.22;sfx(900,.1,'square');navigator.vibrate&&navigator.vibrate(15);B.push({t:.12});
+  let hit=null,bd=1e9;
+  T.forEach(t=>{const s=proj(t),d=Math.hypot(s.x-W/2,s.y-H/2);if(d<t.rr&&d<bd){hit=t;bd=d}});
+  if(hit){
+    const s=proj(hit);score+=100+combo*25;combo++;sfx(260,.3,'sawtooth');
+    for(let i=0;i<24;i++){const a=Math.random()*6.28,v=80+Math.random()*220;P.push({x:s.x,y:s.y,vx:Math.cos(a)*v,vy:Math.sin(a)*v,l:.6,h:hit.hue})}
+    T=T.filter(t=>t!==hit);
+  }else combo=0;
+}
+$('fire').addEventListener('pointerdown',e=>{e.preventDefault();fire()});
+function grid(){
+  cx.strokeStyle='rgba(0,240,255,.25)';cx.lineWidth=1;
+  const vy=yaw+offY,vp=pitch+offP;
+  for(let a=-180;a<180;a+=15){const x=W/2+wrap(a-vy)*ppd();cx.beginPath();cx.moveTo(x,0);cx.lineTo(x,H);cx.stroke()}
+  for(let p=-60;p<=60;p+=15){const y=H/2-(p-vp)*ppd();cx.beginPath();cx.moveTo(0,y);cx.lineTo(W,y);cx.stroke()}
+}
+function orb(x,y,r,t){
+  const n=performance.now(),p=1+.12*Math.sin(n/160+t.ph),R=r*1.8*p;
+  const g=cx.createRadialGradient(x,y,r*.1,x,y,R);
+  g.addColorStop(0,`hsla(${t.hue},100%,85%,1)`);g.addColorStop(.35,`hsla(${t.hue},100%,55%,.9)`);g.addColorStop(1,`hsla(${t.hue},100%,50%,0)`);
+  cx.fillStyle=g;cx.beginPath();cx.arc(x,y,R,0,7);cx.fill();
+  cx.strokeStyle=`hsl(${t.hue},100%,75%)`;cx.lineWidth=3;
+  cx.beginPath();cx.arc(x,y,r*p,0,7);cx.stroke();
+  cx.beginPath();cx.arc(x,y,r*p*1.4,n/300,n/300+4);cx.stroke();
+}
+function arrow(s,t){
+  const a=Math.atan2(s.y-H/2,s.x-W/2);
+  const x=Math.max(30,Math.min(W-30,W/2+Math.cos(a)*(W/2-30))),y=Math.max(100,Math.min(H-130,H/2+Math.sin(a)*(H/2-110)));
+  cx.save();cx.translate(x,y);cx.rotate(a);cx.fillStyle=`hsl(${t.hue},100%,65%)`;cx.shadowColor=cx.fillStyle;cx.shadowBlur=14;
+  cx.beginPath();cx.moveTo(16,0);cx.lineTo(-10,-12);cx.lineTo(-10,12);cx.fill();cx.restore();
+}
+function draw(dt){
+  cx.clearRect(0,0,W,H);
+  if(!cam){cx.fillStyle='#070a1c';cx.fillRect(0,0,W,H);grid()}
+  let lock=false;
+  T.forEach(t=>{
+    const s=proj(t),r=t.r*(.6+.4*t.life/7);t.rr=r+16;
+    if(s.x>-r&&s.x<W+r&&s.y>-r&&s.y<H+r){if(Math.hypot(s.x-W/2,s.y-H/2)<t.rr)lock=true;orb(s.x,s.y,r,t)}
+    else arrow(s,t);
+  });
+  B=B.filter(b=>(b.t-=dt)>0);
+  B.forEach(b=>{cx.strokeStyle=`rgba(255,43,214,${b.t/.12})`;cx.lineWidth=5;cx.shadowColor='#ff2bd6';cx.shadowBlur=16;cx.beginPath();cx.moveTo(W-76,H-90);cx.lineTo(W/2,H/2);cx.stroke();cx.shadowBlur=0});
+  P=P.filter(p=>(p.l-=dt)>0);
+  P.forEach(p=>{p.x+=p.vx*dt;p.y+=p.vy*dt;cx.fillStyle=`hsla(${p.h},100%,70%,${p.l/.6})`;cx.beginPath();cx.arc(p.x,p.y,4,0,7);cx.fill()});
+  const c=lock?'#ff3b3b':'#00f0ff';
+  cx.strokeStyle=c;cx.lineWidth=2.5;cx.shadowColor=c;cx.shadowBlur=10;
+  cx.beginPath();cx.arc(W/2,H/2,22,0,7);cx.moveTo(W/2-36,H/2);cx.lineTo(W/2-10,H/2);cx.moveTo(W/2+10,H/2);cx.lineTo(W/2+36,H/2);cx.moveTo(W/2,H/2-36);cx.lineTo(W/2,H/2-10);cx.moveTo(W/2,H/2+10);cx.lineTo(W/2,H/2+36);cx.stroke();cx.shadowBlur=0;
+}
+function loop(ts){
+  const dt=Math.min((ts-last)/1000,.05);last=ts;
+  if(run){
+    time-=dt;cool-=dt;spT-=dt;
+    if(time<=0)return end();
+    if(T.length<4&&spT<=0){spawn();spT=.8}
+    T.forEach(t=>{t.y+=t.vy*dt;t.p+=t.vp*dt;t.life-=dt;if(t.p>40||t.p<-25)t.vp*=-1});
+    T=T.filter(t=>{if(t.life<=0){combo=0;return false}return true});
+    $('sc').textContent=score;$('tm').textContent=Math.ceil(time);$('cb').textContent=combo>1?'x'+combo:'';
+  }
+  draw(dt);requestAnimationFrame(loop);
+}
+function end(){
+  run=false;draw(0);
+  if(score>best){best=score;try{localStorage.setItem('lw_best',best)}catch(e){}}
+  $('mp').textContent='Tempo esgotado! Pontos: '+score+'. Recorde: '+best+'.';
+  $('go').textContent='Jogar de novo';$('menu').style.display='flex';
+}
+async function start(){
+  $('mb').textContent='';
+  try{AC=AC||new (window.AudioContext||window.webkitAudioContext)()}catch(e){}
+  if(!cam){
+    try{
+      vid.srcObject=await navigator.mediaDevices.getUserMedia({video:{facingMode:{ideal:'environment'}},audio:false});
+      await vid.play();cam=true;
+    }catch(e){$('mb').textContent='Câmera não abriu ('+(e&&e.name||'erro')+'). Abra este arquivo direto no Chrome e permita a câmera. Usando arena simulada.'}
+  }
+  try{if(typeof DeviceOrientationEvent!=='undefined'&&DeviceOrientationEvent.requestPermission){await DeviceOrientationEvent.requestPermission()}}catch(e){}
+  if(!window._ori){addEventListener('deviceorientation',onOri);window._ori=1}
+  yaw0=null;offY=0;offP=0;T=[];P=[];score=0;time=60;combo=0;spT=0;
+  $('menu').style.display='none';run=true;
+  $('msg').textContent='';
+  setTimeout(()=>{if(run&&!sensor)$('msg').textContent='Sensor de movimento não detectado: arraste a tela para olhar ao redor.'},1500);
+  setTimeout(()=>{$('msg').textContent=''},9000);
+}
+$('go').addEventListener('click',start);
+requestAnimationFrame(loop);
+</script></body></html>
